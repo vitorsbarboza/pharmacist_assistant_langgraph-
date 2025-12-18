@@ -2,6 +2,7 @@
 FastAPI backend with streaming support for pharmacy agent.
 """
 import uuid
+import asyncio
 from contextlib import asynccontextmanager
 from typing import AsyncGenerator
 
@@ -99,25 +100,29 @@ async def stream_agent_response(message: str, thread_id: str) -> AsyncGenerator[
         # Prepare input
         input_message = {"messages": [HumanMessage(content=message)]}
         
-        # Stream the response
-        async for event in agent.astream_events(input_message, config, version="v2"):
-            kind = event["event"]
-            
-            # Stream tokens from the model
-            if kind == "on_chat_model_stream":
-                content = event["data"]["chunk"].content
-                if content:
-                    # Yield each token with special delimiter for parsing
-                    yield f"data: {content}\n\n"
-            
-            # Handle tool calls (send as structured data)
-            elif kind == "on_tool_start":
-                tool_name = event["name"]
-                yield f"data: [TOOL_START:{tool_name}]\n\n"
-            
-            elif kind == "on_tool_end":
-                tool_name = event["name"]
-                yield f"data: [TOOL_END:{tool_name}]\n\n"
+        # Run sync streaming in executor
+        loop = asyncio.get_event_loop()
+        
+        def run_stream():
+            results = []
+            # Use stream with values mode to get final results
+            for chunk in agent.stream(input_message, config, stream_mode="values"):
+                results.append(chunk)
+            return results
+        
+        chunks = await loop.run_in_executor(None, run_stream)
+        
+        # Stream the final AI message content
+        if chunks:
+            final_chunk = chunks[-1]
+            if "messages" in final_chunk and final_chunk["messages"]:
+                last_message = final_chunk["messages"][-1]
+                if hasattr(last_message, "content"):
+                    content = last_message.content
+                    # Stream character by character for smooth display
+                    for char in content:
+                        yield f"data: {char}\n\n"
+                        await asyncio.sleep(0.01)  # Small delay for smooth streaming
         
         # Send end marker
         yield "data: [DONE]\n\n"
@@ -182,10 +187,11 @@ async def chat_simple(request: ChatRequest):
             }
         }
         
-        input_message = {"messages": [HumanMessage(content=message)]}
+        input_message = {"messages": [HumanMessage(content=request.message)]}
         
-        # Get complete response
-        response = await agent.ainvoke(input_message, config)
+        # Get complete response (use sync invoke in thread)
+        loop = asyncio.get_event_loop()
+        response = await loop.run_in_executor(None, lambda: agent.invoke(input_message, config))
         
         # Extract the final message
         final_message = response["messages"][-1].content

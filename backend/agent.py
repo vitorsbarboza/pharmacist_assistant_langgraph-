@@ -4,6 +4,7 @@ LangGraph agent for pharmacy assistant using RedisSaver for persistence.
 import os
 from typing import Annotated, Sequence
 from typing_extensions import TypedDict
+import redis
 
 from langchain_openai import ChatOpenAI
 from langchain_core.messages import BaseMessage, HumanMessage, AIMessage, SystemMessage
@@ -53,8 +54,8 @@ Remember: You are an information assistant, NOT a medical professional. Always p
 def create_agent():
     """Create the LangGraph agent with tools and persistence."""
     
-    # Initialize LLM - try gpt-4o as default (GPT-5 equivalent)
-    model_name = os.getenv("OPENAI_MODEL", "gpt-4o")
+    # Initialize LLM - GPT-5 or fallback to gpt-4o
+    model_name = os.getenv("OPENAI_MODEL", "gpt-5")
     llm = ChatOpenAI(
         model=model_name,
         temperature=0.3,
@@ -104,12 +105,8 @@ def create_agent():
     workflow.add_edge("tools", "agent")
     
     # Initialize Redis checkpointer
-    redis_url = os.getenv("REDIS_URL", "redis://localhost:6379")
-    checkpointer = RedisSaver.from_conn_info(
-        host=redis_url.split("://")[1].split(":")[0],
-        port=int(redis_url.split(":")[-1]),
-        db=0
-    )
+    redis_url = os.getenv("REDIS_URL", "redis://redis:6379")
+    checkpointer = RedisSaver(redis_url)
     
     # Compile the graph with checkpointer
     app = workflow.compile(checkpointer=checkpointer)
