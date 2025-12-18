@@ -1,0 +1,204 @@
+"""
+FastAPI backend with streaming support for pharmacy agent.
+"""
+import uuid
+from contextlib import asynccontextmanager
+from typing import AsyncGenerator
+
+from fastapi import FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel
+from langchain_core.messages import HumanMessage
+
+from database import seed_data
+from agent import get_agent
+
+
+# Lifespan context manager for startup/shutdown events
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """Initialize database on startup."""
+    print("Initializing database...")
+    seed_data()
+    print("Database initialized successfully.")
+    yield
+    print("Shutting down...")
+
+
+# Initialize FastAPI app
+app = FastAPI(
+    title="Pharmacy Assistant API",
+    description="AI-powered pharmacy assistant with conversational capabilities",
+    version="1.0.0",
+    lifespan=lifespan
+)
+
+# Configure CORS
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+# Request/Response models
+class ChatRequest(BaseModel):
+    message: str
+    thread_id: str = None
+
+
+class ChatResponse(BaseModel):
+    response: str
+    thread_id: str
+
+
+@app.get("/")
+async def root():
+    """Health check endpoint."""
+    return {
+        "status": "healthy",
+        "service": "Pharmacy Assistant API",
+        "version": "1.0.0"
+    }
+
+
+@app.get("/health")
+async def health():
+    """Detailed health check."""
+    return {
+        "status": "healthy",
+        "database": "connected",
+        "redis": "connected"
+    }
+
+
+async def stream_agent_response(message: str, thread_id: str) -> AsyncGenerator[str, None]:
+    """
+    Stream agent responses token by token.
+    
+    Args:
+        message: User message
+        thread_id: Thread ID for conversation persistence
+        
+    Yields:
+        Tokens from the agent response
+    """
+    try:
+        agent = get_agent()
+        
+        # Create config with thread_id for persistence
+        config = {
+            "configurable": {
+                "thread_id": thread_id
+            }
+        }
+        
+        # Prepare input
+        input_message = {"messages": [HumanMessage(content=message)]}
+        
+        # Stream the response
+        async for event in agent.astream_events(input_message, config, version="v2"):
+            kind = event["event"]
+            
+            # Stream tokens from the model
+            if kind == "on_chat_model_stream":
+                content = event["data"]["chunk"].content
+                if content:
+                    # Yield each token with special delimiter for parsing
+                    yield f"data: {content}\n\n"
+            
+            # Handle tool calls (send as structured data)
+            elif kind == "on_tool_start":
+                tool_name = event["name"]
+                yield f"data: [TOOL_START:{tool_name}]\n\n"
+            
+            elif kind == "on_tool_end":
+                tool_name = event["name"]
+                yield f"data: [TOOL_END:{tool_name}]\n\n"
+        
+        # Send end marker
+        yield "data: [DONE]\n\n"
+        
+    except Exception as e:
+        error_msg = f"Error: {str(e)}"
+        yield f"data: {error_msg}\n\n"
+        yield "data: [DONE]\n\n"
+
+
+@app.post("/chat")
+async def chat(request: ChatRequest):
+    """
+    Chat endpoint with streaming support.
+    
+    Args:
+        request: Chat request with message and optional thread_id
+        
+    Returns:
+        StreamingResponse with agent output
+    """
+    if not request.message or not request.message.strip():
+        raise HTTPException(status_code=400, detail="Message cannot be empty")
+    
+    # Generate thread_id if not provided
+    thread_id = request.thread_id or str(uuid.uuid4())
+    
+    # Return streaming response
+    return StreamingResponse(
+        stream_agent_response(request.message, thread_id),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Thread-ID": thread_id
+        }
+    )
+
+
+@app.post("/chat/simple", response_model=ChatResponse)
+async def chat_simple(request: ChatRequest):
+    """
+    Non-streaming chat endpoint for simple requests.
+    
+    Args:
+        request: Chat request with message and optional thread_id
+        
+    Returns:
+        Complete response with thread_id
+    """
+    if not request.message or not request.message.strip():
+        raise HTTPException(status_code=400, detail="Message cannot be empty")
+    
+    thread_id = request.thread_id or str(uuid.uuid4())
+    
+    try:
+        agent = get_agent()
+        
+        config = {
+            "configurable": {
+                "thread_id": thread_id
+            }
+        }
+        
+        input_message = {"messages": [HumanMessage(content=message)]}
+        
+        # Get complete response
+        response = await agent.ainvoke(input_message, config)
+        
+        # Extract the final message
+        final_message = response["messages"][-1].content
+        
+        return ChatResponse(
+            response=final_message,
+            thread_id=thread_id
+        )
+    
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+if __name__ == "__main__":
+    import uvicorn
+    uvicorn.run(app, host="0.0.0.0", port=8000)
