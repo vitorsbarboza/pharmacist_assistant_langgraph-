@@ -49,9 +49,9 @@ This project implements a conversational AI pharmacy assistant for a retail phar
 - **Streaming Support**: Native support for `astream()` and `astream_events()` for real-time responses
 - **Conditional Routing**: Built-in support for decision logic (continue to tools vs. end conversation)
 
-### 2. **LLM Choice: GPT-4o**
+### 2. **LLM Choice: GPT-5**
 
-**Decision**: Use OpenAI's GPT-4o model.
+**Decision**: Use OpenAI's GPT-5 model.
 
 **Rationale**:
 - **Advanced reasoning**: Superior understanding of complex pharmacy queries
@@ -140,7 +140,7 @@ The agent meets all specified requirements:
 | No diagnosis | Prompt enforces "not a medical professional" disclaimer | ✅ |
 | Redirect to professionals | System prompt includes explicit redirection instructions | ✅ |
 | Real-time streaming | SSE implementation with character-by-character display | ✅ |
-| Bilingual (Hebrew + English) | GPT-4o handles both languages natively, system prompt mentions support | ✅ |
+| Bilingual (Hebrew + English) | GPT-5 handles both languages natively, system prompt mentions support | ✅ |
 | Stateless | Each conversation uses unique thread_id, no cross-conversation state | ✅ |
 
 ### Safety Policies Implementation
@@ -761,7 +761,7 @@ evaluation_metrics = {
 - **Language**: Python 3.11
 - **Framework**: FastAPI 0.109.0
 - **AI Framework**: LangGraph 0.1.19
-- **LLM**: OpenAI GPT-4o via LangChain
+- **LLM**: OpenAI GPT-5 via LangChain
 - **Database**: DuckDB 0.10.0
 - **Caching**: Redis 7-alpine (for future session management)
 
@@ -827,7 +827,6 @@ pharmacist_assistant_langgraph-/
 | LangGraph over vanilla LangChain | Better state management, explicit workflow | Learning curve |
 | SSE over WebSockets | Simpler, HTTP-based, automatic reconnect | Unidirectional only |
 | DuckDB over PostgreSQL | Embedded, zero-config, sufficient for demo | Not distributed |
-| GPT-4o over GPT-3.5 | Superior reasoning, better function calling | Higher cost |
 | Stateless design | Simpler architecture, better scaling | No cross-conversation memory |
 | Docker Compose over Kubernetes | Easier setup, suitable for demo | Less production-ready |
 | Character-chunking over word-chunking | Smoother visual effect | Slightly more network overhead |
@@ -913,7 +912,7 @@ The agent enforces strict safety policies:
 
 ## 📦 Technology Stack
 
-- **Backend**: FastAPI, LangGraph, LangChain, OpenAI GPT-4o
+- **Backend**: FastAPI, LangGraph, LangChain, OpenAI GPT-5
 - **Database**: DuckDB (embedded SQL database)
 - **State Management**: Redis (LangGraph checkpointing)
 - **Frontend**: React 18, Server-Sent Events

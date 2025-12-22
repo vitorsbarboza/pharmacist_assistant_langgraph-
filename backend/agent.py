@@ -63,9 +63,9 @@ class PharmacyAgent:
     def __init__(self, redis_url: str = "redis://localhost:6379"):
         """Initialize the pharmacy agent with LangGraph."""
         
-        # Initialize the LLM - try gpt-4o, fall back if needed
+        # Initialize the LLM - try gpt-5, fall back if needed
         self.llm = ChatOpenAI(
-            model="gpt-4o",
+            model="gpt-5",
             temperature=0.3,
             streaming=True
         )
