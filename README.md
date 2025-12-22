@@ -1,6 +1,6 @@
 # Pharmacy Assistant - AI Agent Home Assignment
 
-An enterprise-grade AI-powered pharmacist assistant built with LangGraph and OpenAI GPT-4o, featuring real-time streaming, multi-step workflows, and strict safety policies.
+An enterprise-grade AI-powered pharmacist assistant built with LangGraph and OpenAI GPT-5, featuring real-time streaming, multi-step workflows, and strict safety policies.
 
 ![Pharmacy Assistant](https://img.shields.io/badge/AI-Agent-blue) ![Python](https://img.shields.io/badge/Python-3.11-green) ![React](https://img.shields.io/badge/React-18-blue) ![LangGraph](https://img.shields.io/badge/LangGraph-0.1-orange)
 
