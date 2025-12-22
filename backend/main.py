@@ -1,36 +1,48 @@
-"""
-FastAPI backend with streaming support for pharmacy agent.
-"""
-import uuid
-import asyncio
-from contextlib import asynccontextmanager
-from typing import AsyncGenerator
-
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
-from langchain_core.messages import HumanMessage
+from contextlib import asynccontextmanager
+import os
+import uuid
+from agent import PharmacyAgent
+from database import Database
 
-from database import seed_data
-from agent import get_agent
+
+# Initialize database instance
+db = None
+agent = None
 
 
-# Lifespan context manager for startup/shutdown events
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """Initialize database on startup."""
-    print("Initializing database...")
-    seed_data()
-    print("Database initialized successfully.")
+    """Lifespan event handler for startup and shutdown."""
+    global db, agent
+    
+    # Startup: Initialize database and seed data
+    print("Starting up... Initializing database and agent")
+    db_path = os.getenv("DATABASE_PATH", "data/pharmacy.db")
+    db = Database(db_path)
+    db.seed_data()
+    
+    # Initialize the agent
+    redis_url = os.getenv("REDIS_URL", "redis://localhost:6379")
+    agent = PharmacyAgent(redis_url=redis_url)
+    
+    print("Application started successfully!")
+    
     yield
-    print("Shutting down...")
+    
+    # Shutdown: Close database connection
+    print("Shutting down... Closing database connection")
+    if db:
+        db.close()
 
 
-# Initialize FastAPI app
+# Create FastAPI app
 app = FastAPI(
     title="Pharmacy Assistant API",
-    description="AI-powered pharmacy assistant with conversational capabilities",
+    description="Conversational AI pharmacy agent for medication information and prescription verification",
     version="1.0.0",
     lifespan=lifespan
 )
@@ -38,7 +50,7 @@ app = FastAPI(
 # Configure CORS
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=["*"],  # In production, specify exact origins
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -48,7 +60,7 @@ app.add_middleware(
 # Request/Response models
 class ChatRequest(BaseModel):
     message: str
-    thread_id: str = None
+    thread_id: str | None = None
 
 
 class ChatResponse(BaseModel):
@@ -58,149 +70,86 @@ class ChatResponse(BaseModel):
 
 @app.get("/")
 async def root():
-    """Health check endpoint."""
+    """Root endpoint."""
     return {
-        "status": "healthy",
-        "service": "Pharmacy Assistant API",
-        "version": "1.0.0"
+        "message": "Pharmacy Assistant API",
+        "version": "1.0.0",
+        "status": "operational"
     }
 
 
 @app.get("/health")
-async def health():
-    """Detailed health check."""
+async def health_check():
+    """Health check endpoint."""
     return {
         "status": "healthy",
-        "database": "connected",
-        "redis": "connected"
+        "database": "connected" if db else "disconnected",
+        "agent": "initialized" if agent else "not initialized"
     }
-
-
-async def stream_agent_response(message: str, thread_id: str) -> AsyncGenerator[str, None]:
-    """
-    Stream agent responses token by token.
-    
-    Args:
-        message: User message
-        thread_id: Thread ID for conversation persistence
-        
-    Yields:
-        Tokens from the agent response
-    """
-    try:
-        agent = get_agent()
-        
-        # Create config with thread_id for persistence
-        config = {
-            "configurable": {
-                "thread_id": thread_id
-            }
-        }
-        
-        # Prepare input
-        input_message = {"messages": [HumanMessage(content=message)]}
-        
-        # Run sync streaming in executor
-        loop = asyncio.get_event_loop()
-        
-        def run_stream():
-            results = []
-            # Use stream with values mode to get final results
-            for chunk in agent.stream(input_message, config, stream_mode="values"):
-                results.append(chunk)
-            return results
-        
-        chunks = await loop.run_in_executor(None, run_stream)
-        
-        # Stream the final AI message content
-        if chunks:
-            final_chunk = chunks[-1]
-            if "messages" in final_chunk and final_chunk["messages"]:
-                last_message = final_chunk["messages"][-1]
-                if hasattr(last_message, "content"):
-                    content = last_message.content
-                    # Stream character by character for smooth display
-                    for char in content:
-                        yield f"data: {char}\n\n"
-                        await asyncio.sleep(0.01)  # Small delay for smooth streaming
-        
-        # Send end marker
-        yield "data: [DONE]\n\n"
-        
-    except Exception as e:
-        error_msg = f"Error: {str(e)}"
-        yield f"data: {error_msg}\n\n"
-        yield "data: [DONE]\n\n"
 
 
 @app.post("/chat")
 async def chat(request: ChatRequest):
     """
-    Chat endpoint with streaming support.
+    Chat endpoint with streaming response.
     
     Args:
-        request: Chat request with message and optional thread_id
+        request: ChatRequest with message and optional thread_id
         
     Returns:
-        StreamingResponse with agent output
+        StreamingResponse with agent's response
     """
-    if not request.message or not request.message.strip():
-        raise HTTPException(status_code=400, detail="Message cannot be empty")
+    if not agent:
+        raise HTTPException(status_code=503, detail="Agent not initialized")
     
     # Generate thread_id if not provided
     thread_id = request.thread_id or str(uuid.uuid4())
     
-    # Return streaming response
+    async def generate_response():
+        """Generator for streaming response."""
+        try:
+            # Send thread_id as first chunk
+            yield f'data: {{"thread_id": "{thread_id}"}}\n\n'
+            
+            # Stream the agent's response
+            async for chunk in agent.astream_events(request.message, thread_id):
+                if chunk:
+                    # Format as Server-Sent Events (SSE)
+                    # Escape any special characters in the chunk
+                    escaped_chunk = chunk.replace('\\', '\\\\').replace('"', '\\"').replace('\n', '\\n')
+                    yield f'data: {{"content": "{escaped_chunk}"}}\n\n'
+            
+            # Send completion signal
+            yield f'data: {{"done": true}}\n\n'
+            
+        except Exception as e:
+            error_msg = str(e).replace('\\', '\\\\').replace('"', '\\"').replace('\n', '\\n')
+            yield f'data: {{"error": "{error_msg}"}}\n\n'
+    
     return StreamingResponse(
-        stream_agent_response(request.message, thread_id),
+        generate_response(),
         media_type="text/event-stream",
         headers={
             "Cache-Control": "no-cache",
             "Connection": "keep-alive",
-            "X-Thread-ID": thread_id
+            "X-Accel-Buffering": "no"  # Disable buffering for nginx
         }
     )
 
 
-@app.post("/chat/simple", response_model=ChatResponse)
-async def chat_simple(request: ChatRequest):
-    """
-    Non-streaming chat endpoint for simple requests.
-    
-    Args:
-        request: Chat request with message and optional thread_id
-        
-    Returns:
-        Complete response with thread_id
-    """
-    if not request.message or not request.message.strip():
-        raise HTTPException(status_code=400, detail="Message cannot be empty")
-    
-    thread_id = request.thread_id or str(uuid.uuid4())
+@app.get("/medications")
+async def list_medications():
+    """List all available medications."""
+    if not db:
+        raise HTTPException(status_code=503, detail="Database not initialized")
     
     try:
-        agent = get_agent()
-        
-        config = {
-            "configurable": {
-                "thread_id": thread_id
-            }
-        }
-        
-        input_message = {"messages": [HumanMessage(content=request.message)]}
-        
-        # Get complete response (use sync invoke in thread)
-        loop = asyncio.get_event_loop()
-        response = await loop.run_in_executor(None, lambda: agent.invoke(input_message, config))
-        
-        # Extract the final message
-        final_message = response["messages"][-1].content
-        
-        return ChatResponse(
-            response=final_message,
-            thread_id=thread_id
-        )
-    
+        result = db.conn.execute("SELECT name, type, stock_quantity FROM medications").fetchall()
+        medications = [
+            {"name": row[0], "type": row[1], "stock_quantity": row[2]}
+            for row in result
+        ]
+        return {"medications": medications}
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 

@@ -23,7 +23,6 @@ services:
       - "8000:8000"
     environment:
       - OPENAI_API_KEY=${OPENAI_API_KEY}
-      - OPENAI_MODEL=${OPENAI_MODEL:-gpt-5}
       - REDIS_URL=redis://redis:6379
       - DATABASE_PATH=/app/data/pharmacy.db
     volumes:
@@ -40,14 +39,16 @@ services:
       dockerfile: Dockerfile
     container_name: pharmacy_frontend
     ports:
-      - "8501:8501"
+      - "3000:3000"
     environment:
-      - BACKEND_URL=http://backend:8000
+      - REACT_APP_API_URL=https://${CODESPACE_NAME}-8000.app.github.dev
     volumes:
       - ./frontend:/app
+      - /app/node_modules
     depends_on:
       - backend
-    command: streamlit run app.py --server.port=8501 --server.address=0.0.0.0
+    stdin_open: true
+    tty: true
 
 volumes:
   redis_data:
